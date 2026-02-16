@@ -43,5 +43,5 @@
 {%- endfor -%}
 {%- if ns.is_tool -%}{{'<｜tool▁outputs▁end｜>'}}
 {%- endif -%}
-{%- if add_generation_prompt and not ns.is_tool -%}{{'<｜Assistant｜><think>\n'}}
+{%- if add_generation_prompt and not ns.is_tool -%}{{'<｜Assistant｜><think>\n'}}{% if not enable_thinking %}{{- '</think>' -}}{% endif %}
 {%- endif %}
