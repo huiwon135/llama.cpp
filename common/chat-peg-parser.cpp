@@ -2,6 +2,7 @@
 
 #include "chat-auto-parser.h"
 #include "ggml.h"
+#include "peg-parser.h"
 
 #include <nlohmann/json.hpp>
 
@@ -193,6 +194,22 @@ tagged_parse_result tagged_peg_parser::parse_and_extract(const std::string & inp
     mapper.from_ast(ctx.ast, parse_result);
 
     return { std::move(parse_result), std::move(mapper.tags) };
+}
+
+tagged_parse_result tagged_peg_parser::parse_anywhere_and_extract(const std::string & input) const {
+    if (input.empty()) {
+        return parse_and_extract(input, false);
+    }
+    for (int i = input.size() - 1; i >= 0; i--) {
+        common_peg_parse_context ctx(input.substr(i), false);
+        auto parse_result = arena.parse(ctx);
+        if (parse_result.success() || i == 0) {
+            tag_based_peg_mapper mapper;
+            mapper.from_ast(ctx.ast, parse_result);
+            return { std::move(parse_result), std::move(mapper.tags) };
+        }
+    }
+    GGML_ABORT("Should not happen");
 }
 
 tagged_peg_parser build_tagged_peg_parser(

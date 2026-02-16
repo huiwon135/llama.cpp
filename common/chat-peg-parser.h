@@ -154,6 +154,7 @@ struct tagged_peg_parser {
     common_peg_arena arena;
 
     tagged_parse_result parse_and_extract(const std::string & input, bool is_partial = false) const;
+    tagged_parse_result parse_anywhere_and_extract(const std::string & input) const;
 };
 
 tagged_peg_parser build_tagged_peg_parser(
