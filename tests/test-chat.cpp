@@ -1448,7 +1448,7 @@ static void test_template_output_peg_parsers(bool detailed_debug) {
 
         tst.test("Hello, world!\nWhat's up?").expect(message_assist).run();
 
-        tst.test("<seed:think>I'm thinking about the answer</seed:think>Hello, world!")
+        tst.test("<seed:think>I'm thinking about the answer</seed:think>\nHello, world!")
             .reasoning_format(COMMON_REASONING_FORMAT_DEEPSEEK)
             .expect(simple_assist_msg("Hello, world!", "I'm thinking about the answer"))
             .run();
@@ -2179,7 +2179,7 @@ static void test_template_output_peg_parsers(bool detailed_debug) {
 
     {
         auto tst = peg_tester("models/templates/StepFun3.5-Flash.jinja", detailed_debug);
-        tst.test("I was thinking</think>Now I'm not.").
+        tst.test("I was thinking</think>\nNow I'm not.").
             enable_thinking(true).
             reasoning_format(COMMON_REASONING_FORMAT_DEEPSEEK).
             expect_reasoning("I was thinking").
