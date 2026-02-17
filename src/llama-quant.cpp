@@ -20,30 +20,27 @@ struct tensor_quantization {
     ggml_type quant = GGML_TYPE_COUNT;
 };
 
-struct quantize_state_impl {
+struct quantization_state_impl {
     const llama_model                 & model;
     const llama_model_quantize_params * params;
 
-    int n_attention_wv = 0;
-    int n_ffn_down     = 0;
-    int n_ffn_gate     = 0;
-    int n_ffn_up       = 0;
-    int i_attention_wv = 0;
-    int i_ffn_down     = 0;
-    int i_ffn_gate     = 0;
-    int i_ffn_up       = 0;
+    int32_t n_attention_wv = 0;
+    int32_t n_ffn_down     = 0;
+    int32_t n_ffn_gate     = 0;
+    int32_t n_ffn_up       = 0;
 
-    int n_fallback    = 0;
+    int32_t i_attention_wv = 0;
+    int32_t i_ffn_down     = 0;
+    int32_t i_ffn_gate     = 0;
+    int32_t i_ffn_up       = 0;
 
-    bool has_imatrix = false;
+    int32_t n_fallback     = 0;
 
-    // used to figure out if a model shares tok_embd with the output weight
-    bool has_output = false;
+    bool has_imatrix = false; // do we have imatrix data?
+    bool has_output  = false; // used to figure out if a model shares tok_embd with the output weight
+    bool do_count    = false; // if this flag is false, the code will skip updating the per-tensor counters
 
-    // if this flag is false, the code will skip updating the per-tensor counters
-    bool do_count = false;
-
-    quantize_state_impl(const llama_model & model, const llama_model_quantize_params * params)
+    quantization_state_impl(const llama_model & model, const llama_model_quantize_params * params)
         : model(model)
         , params(params)
         {}
@@ -84,7 +81,7 @@ static std::string remap_layer(const std::string & orig_name, const std::vector<
     return orig_name;
 }
 
-static std::string remap_imatrix (const std::string & orig_name, const std::map<int, std::string> & mapped) {
+static std::string remap_imatrix(const std::string & orig_name, const std::map<int, std::string> & mapped) {
     if (mapped.empty()) {
         return orig_name;
     }
@@ -181,10 +178,10 @@ static void llama_tensor_dequantize_impl(
 // internal standard logic for selecting the target tensor type for a specific
 // quantization mixture & model architecture
 static ggml_type llama_tensor_get_type_impl(
-    quantize_state_impl * qs,
-              ggml_type   new_type,
-      const ggml_tensor * tensor,
-            llama_ftype   ftype
+    quantization_state_impl * qs,
+                  ggml_type   new_type,
+          const ggml_tensor * tensor,
+                llama_ftype   ftype
 ) {
     const std::string name = ggml_get_name(tensor);
 
@@ -448,7 +445,7 @@ static ggml_type llama_tensor_get_type_impl(
 
 // determine the ggml_type that this tensor should be quantized to
 static ggml_type llama_tensor_get_type(
-                  quantize_state_impl * qs,
+              quantization_state_impl * qs,
     const llama_model_quantize_params * params,
                     const ggml_tensor * tensor,
                       const ggml_type   default_type
@@ -488,7 +485,9 @@ static ggml_type llama_tensor_get_type(
             const int64_t qk_k = ggml_blck_size(new_type);
 
             if (nx % qk_k != 0) {
-                LLAMA_LOG_WARN("\n%s: tensor cols %" PRId64 " x %" PRId64 " are not divisible by %" PRId64 ", required for %s", __func__, nx, ny, qk_k, ggml_type_name(new_type));
+                if (qs->do_count) {
+                    LLAMA_LOG_WARN("\n%s: tensor cols %" PRId64 " x %" PRId64 " are not divisible by %" PRId64 ", required for %s; ", __func__, nx, ny, qk_k, ggml_type_name(new_type));
+                }
                 convert_incompatible_tensor = true;
             }
 
@@ -732,18 +731,20 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
     model.load_hparams(ml);
     model.load_stats  (ml);
 
-    // quantize_state_impl qs(model, params);
-    auto qs = std::make_unique<quantize_state_impl>(model, params);
+    auto qs = std::make_unique<quantization_state_impl>(model, params);
+
+    // these need to be set to n_layer by default
+    qs->n_ffn_down = qs->n_ffn_gate = qs->n_ffn_up = (int)model.hparams.n_layer;
 
     if (params->only_copy) {
         ftype = ml.ftype;
     }
+
     const std::unordered_map<std::string, std::vector<float>> * imatrix_data = nullptr;
     if (params->imatrix) {
         imatrix_data = static_cast<const std::unordered_map<std::string, std::vector<float>>*>(params->imatrix);
         if (imatrix_data) {
-            LLAMA_LOG_INFO("================================ Have weights data with %d entries\n",int(imatrix_data->size()));
-            qs->has_imatrix = true;
+            LLAMA_LOG_INFO("\n%s: have importance matrix data with %d entries\n", imatrix_data->size());
             // check imatrix for nans or infs
             for (const auto & kv : *imatrix_data) {
                 for (float f : kv.second) {
@@ -752,6 +753,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                     }
                 }
             }
+            qs->has_imatrix = true;
         }
     }
 
@@ -787,7 +789,8 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
             } else if (o.tag == LLAMA_KV_OVERRIDE_TYPE_STR) {
                 gguf_set_val_str(ctx_out.get(), o.key, o.val_str);
             } else {
-                LLAMA_LOG_WARN("%s: unknown KV override type for key %s\n", __func__, o.key);
+                LLAMA_LOG_WARN("%s: unknown KV override type for key '%s' (not applied)\n",
+                               __func__, o.key);
             }
         }
     }
@@ -850,10 +853,14 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
     // quantization, as a courtesy
     bool will_require_imatrix = false;
 
-    // this is the preliminary iteration over all weights (not the main loop)
+    // preliminary iteration over all weights (not the main loop)
     for (const auto * it : weights) {
         const ggml_tensor * tensor = it->tensor;
         const std::string name = tensor->name;
+
+        if (name == LLM_TN(model.arch)(LLM_TENSOR_OUTPUT, "weight")) {
+            qs->has_output = true;
+        }
 
         // populate the original tensors so we get an initial meta data
         uint16_t i_split = params->keep_split ? it->idx : 0;
@@ -865,9 +872,9 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
         ggml_type target_type = llama_tensor_get_type(qs.get(), params, tensor, default_type);
 
         if (!params->imatrix &&
-            tensor_allows_quantization(params, model.arch, tensor) &&
-            tensor_requires_imatrix(tensor, target_type)
-        ) {
+            tensor_requires_imatrix(tensor, target_type) &&
+            tensor_allows_quantization(params, model.arch, tensor)
+        ) { // this tensor requires an imatrix but we don't have one!
             if (params->dry_run) {
                 // set flag for warning later, but continue with dry run
                 will_require_imatrix = true;
@@ -928,11 +935,10 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
         new_ofstream(0);
     }
 
+    qs->do_count = true; // we start counting "real" statistics for the main loop
+
     size_t total_size_org = 0;
     size_t total_size_new = 0;
-
-    qs->n_ffn_down = qs->n_ffn_gate = qs->n_ffn_up = (int)model.hparams.n_layer;
-    qs->do_count = true; // we start counting stats for the main loop
 
     // iterate over all weights (main loop)
     for (const auto * it : weights) {
@@ -952,8 +958,6 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
             name.find("attn_qkv.weight") != std::string::npos ||
             name.find("attn_kv_b.weight")!= std::string::npos) {
             ++qs->n_attention_wv;
-        } else if (name == LLM_TN(model.arch)(LLM_TENSOR_OUTPUT, "weight")) {
-            qs->has_output = true;
         }
 
         if (!params->dry_run) {
@@ -1008,7 +1012,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
             // the --dry-run option calculates the final quantization size without quantizing
             if (do_quantize) {
                 new_size = ggml_nrows(tensor) * ggml_row_size(new_type, tensor->ne[0]);
-                LLAMA_LOG_INFO("size = %8.3f MiB -> %8.3f MiB (%s)\n",
+                LLAMA_LOG_INFO("size = %8.2f MiB -> %8.2f MiB (%s)\n",
                                tensor_size/1024.0/1024.0,
                                new_size/1024.0/1024.0,
                                ggml_type_name(new_type));
@@ -1017,7 +1021,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                 }
             } else {
                 new_size = tensor_size;
-                LLAMA_LOG_INFO("size = %8.3f MiB\n", new_size/1024.0/1024.0);
+                LLAMA_LOG_INFO("size = %8.2f MiB\n", new_size/1024.0/1024.0);
             }
             total_size_org += tensor_size;
             total_size_new += new_size;
@@ -1028,7 +1032,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                 new_type = tensor->type;
                 new_data = tensor->data;
                 new_size = tensor_size;
-                LLAMA_LOG_INFO("size = %8.3f MiB\n", tensor_size/1024.0/1024.0);
+                LLAMA_LOG_INFO("size = %8.2f MiB\n", tensor_size/1024.0/1024.0);
             } else {
                 const int64_t nelements = ggml_nelements(tensor);
 
@@ -1100,32 +1104,10 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
                     const float * imatrix_03 = imatrix ? imatrix + i03 * n_per_row : nullptr;
 
                     new_size += llama_tensor_quantize_impl(new_type, f32_data_03, new_data_03, chunk_size, nrows, n_per_row, imatrix_03, workers, nthread_use);
-
-                    // TODO: temporary sanity check that the F16 -> MXFP4 is lossless
-#if 0
-                    if (new_type == GGML_TYPE_MXFP4) {
-                        auto * x = f32_data_03;
-
-                        //LLAMA_LOG_INFO("nrows = %d, n_per_row = %d\n", nrows, n_per_row);
-                        std::vector<float> deq(nrows*n_per_row);
-                        const ggml_type_traits * qtype = ggml_get_type_traits(new_type);
-                        qtype->to_float(new_data_03, deq.data(), deq.size());
-
-                        double err = 0.0f;
-                        for (int i = 0; i < (int) deq.size(); ++i) {
-                            err += fabsf(deq[i] - x[i]);
-                            //if (fabsf(deq[i] - x[i]) > 0.00001 && i < 256) {
-                            if (deq[i] != x[i]) {
-                                LLAMA_LOG_INFO("deq[%d] = %f, x[%d] = %f\n", i, deq[i], i, x[i]);
-                            }
-                        }
-                        //LLAMA_LOG_INFO("err = %f\n", err);
-                        GGML_ASSERT(err == 0.00000);
-                    }
-#endif
                 }
-                LLAMA_LOG_INFO("size = %8.3f MiB -> %8.3f MiB\n", tensor_size/1024.0/1024.0, new_size/1024.0/1024.0);
-            }
+                LLAMA_LOG_INFO("size = %8.2f MiB -> %8.2f MiB\n", tensor_size/1024.0/1024.0, new_size/1024.0/1024.0);
+            } // do_quantize
+
             total_size_org += tensor_size;
             total_size_new += new_size;
 
@@ -1155,7 +1137,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
 
     if (qs->n_fallback > 0) {
         LLAMA_LOG_WARN("%s: WARNING: %d tensor(s) required fallback quantization\n",
-                __func__, qs->n_fallback);
+                       __func__, qs->n_fallback);
     }
 }
 
