@@ -748,7 +748,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
     if (params->imatrix) {
         imatrix_data = static_cast<const std::unordered_map<std::string, std::vector<float>>*>(params->imatrix);
         if (imatrix_data) {
-            LLAMA_LOG_INFO("\n%s: have importance matrix data with %d entries\n", imatrix_data->size());
+            LLAMA_LOG_INFO("\n%s: have importance matrix data with %d entries\n", __func__, imatrix_data->size());
             // check imatrix for nans or infs
             for (const auto & kv : *imatrix_data) {
                 for (float f : kv.second) {
