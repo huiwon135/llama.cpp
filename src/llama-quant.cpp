@@ -24,18 +24,22 @@ struct quantization_state_impl {
     const llama_model                 & model;
     const llama_model_quantize_params * params;
 
+    // per-model
     int32_t n_attention_wv = 0;
     int32_t n_ffn_down     = 0;
     int32_t n_ffn_gate     = 0;
     int32_t n_ffn_up       = 0;
 
+    // per-layer
     int32_t i_attention_wv = 0;
     int32_t i_ffn_down     = 0;
     int32_t i_ffn_gate     = 0;
     int32_t i_ffn_up       = 0;
 
+    // per-quantization
     int32_t n_fallback     = 0;
 
+    // flags
     bool has_imatrix = false; // do we have imatrix data?
     bool has_output  = false; // used to figure out if a model shares tok_embd with the output weight
     bool do_count    = false; // if this flag is false, the code will skip updating the per-tensor counters
@@ -935,7 +939,7 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
         new_ofstream(0);
     }
 
-    qs->do_count = true; // we start counting "real" statistics for the main loop
+    qs->do_count = true; // we start counting for the main loop
 
     size_t total_size_org = 0;
     size_t total_size_new = 0;
@@ -987,18 +991,6 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
             // If we've decided to quantize to the same type the tensor is already
             // in then there's nothing to do.
             do_quantize = tensor->type != new_type;
-
-            // count stats for this tensor based on its name
-            if (name.find("attn_v.weight") != std::string::npos ||
-                name.find("attn_kv_b.weight") != std::string::npos) {
-                ++qs->i_attention_wv;
-            } else if (name.find("ffn_down") != std::string::npos) {
-                ++qs->i_ffn_down;
-            } else if (name.find("ffn_gate") != std::string::npos) {
-                ++qs->i_ffn_gate;
-            } else if (name.find("ffn_up") != std::string::npos) {
-                ++qs->i_ffn_up;
-            }
         }
 
         void * new_data;
