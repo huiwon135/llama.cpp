@@ -66,3 +66,6 @@ export { default as ActionButton } from './actions/ActionIcon.svelte';
 export { default as ActionDropdown } from './navigation/DropdownMenuActions.svelte';
 export { default as CopyToClipboardIcon } from './actions/ActionIconCopyToClipboard.svelte';
 export { default as RemoveButton } from './actions/ActionIconRemove.svelte';
+
+// Notebook
+export { default as NotebookScreen } from './notebook/NotebookScreen.svelte';
